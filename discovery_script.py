@@ -105,17 +105,6 @@ _mac_parser = manuf.MacParser()
 # =============================================================================
 CONFIG = {
 
-    # ── SEED NETWORKS ─────────────────────────────────────────────────────
-    # Starting subnets for the first run.
-    # After the first run, the networks file takes over and this list
-    # is only used if the networks file does not exist yet.
-    "seed_networks": [
-        "192.168.1.0/24",
-        "10.1.10.0/24",
-        "10.1.190.0/24",
-        "10.10.8.0/22",
-    ],
-
     # ── FILE PATHS ────────────────────────────────────────────────────────
     # The networks file stores all known subnets — seed and auto-discovered.
     # The script reads this file at startup and writes new subnets to it
@@ -126,23 +115,6 @@ CONFIG = {
     "prometheus_targets_dir": "/etc/prometheus/targets",
 
     # ── SNMP SETTINGS ─────────────────────────────────────────────────────
-    "snmp_communities": [
-        "SW@MGMT",
-        "public",
-        "monitoring",
-        "monitor",
-        "guest",
-        "read",
-        "private",
-        "write",
-        "admin",
-        "manager",
-        "cisco",
-        "enable",
-        "hp_admin",
-        "sun",
-        "solaris"
-    ],
     "snmp_version":  2,
     "snmp_timeout":  1,
     "snmp_retries":  0,
@@ -321,6 +293,33 @@ GENERIC_SYSNAME_PATTERNS = [
     r"^No Such Object",   # SNMP error text that got stored as a name
     r"^$",                # empty sysName
 ]
+
+def load_discovery_config():
+    """
+    Load site-specific configuration (SNMP communities and seed networks)
+    from the external config file.
+    """
+    config_path = CONFIG.get(
+        "discovery_config_file",
+        "/etc/telegraf/discovery_config.yml"
+    )
+    try:
+        with open(config_path, "r") as f:
+            data = yaml.safe_load(f)
+    except FileNotFoundError:
+        logger.error(f"Discovery config not found at {config_path}. Cannot proceed.")
+        raise
+    except yaml.YAMLError as e:
+        logger.error(f"Discovery config {config_path} has invalid YAML: {e}")
+        raise
+
+    communities = data.get("snmp_communities", [])
+    seeds = data.get("seed_networks", [])
+    if not communities:
+        logger.warning(f"No snmp_communities found in {config_path}")
+    if not seeds:
+        logger.warning(f"No seed_networks found in {config_path}")
+    return communities, seeds
 
 _MAC_KEY_RE = re.compile(r"^[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5}$")
 
@@ -1807,6 +1806,12 @@ def main():
     logger.info("=" * 70)
     logger.info("Self-Expanding Network Discovery — Starting")
     logger.info("=" * 70)
+
+    # Loads the data for the Community Strings to be used during SNMP check 
+    # and the initial networks to be scanned if no networks file has been created beforehand by the script
+    communities, seeds = load_discovery_config()
+    CONFIG["snmp_communities"] = communities
+    CONFIG["seed_networks"] = seeds
 
     os.makedirs(CONFIG["telegraf_config_dir"], exist_ok=True)
     os.makedirs(CONFIG["prometheus_targets_dir"], exist_ok=True)
